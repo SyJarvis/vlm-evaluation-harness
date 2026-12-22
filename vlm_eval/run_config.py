@@ -28,7 +28,7 @@ GENERATION_DEFAULTS: dict[str, Any] = {
 RUNTIME_DEFAULTS: dict[str, Any] = {"concurrency": 8, "rpm": None, "limit": None}
 
 _TOP_KEYS = {"run", "model", "judge", "runtime", "tasks"}
-_RUN_KEYS = {"name", "output_root"}
+_RUN_KEYS = {"name", "output_root", "output_dir"}
 _MODEL_KEYS = {"name", "base_url", "api_key_env", "timeout", "max_retries"} | set(
     GENERATION_DEFAULTS
 )
@@ -95,10 +95,7 @@ def resolve_config(raw: Any, *, limit: int | None = None) -> dict[str, Any]:
         )
 
     return {
-        "run": {
-            "name": str(run.get("name") or model["name"]),
-            "output_root": str(run.get("output_root", "runs")),
-        },
+        "run": _resolve_run(run, str(model["name"])),
         "model": {
             "name": str(model["name"]),
             "base_url": model.get("base_url", "http://127.0.0.1:8000/v1"),
@@ -114,6 +111,21 @@ def resolve_config(raw: Any, *, limit: int | None = None) -> dict[str, Any]:
         },
         "tasks": tasks,
     }
+
+
+def _resolve_run(run: dict[str, Any], default_name: str) -> dict[str, str]:
+    if run.get("output_dir") is not None and run.get("output_root") is not None:
+        raise ConfigError("run: specify either output_dir or output_root, not both")
+    name = str(run.get("name") or default_name)
+    if run.get("output_dir") is not None:
+        output_dir = run["output_dir"]
+        if not isinstance(output_dir, str) or not output_dir.strip():
+            raise ConfigError("run.output_dir must be a non-empty string")
+        return {"name": name, "output_dir": output_dir}
+    output_root = run.get("output_root", "runs")
+    if not isinstance(output_root, str) or not output_root.strip():
+        raise ConfigError("run.output_root must be a non-empty string")
+    return {"name": name, "output_root": output_root}
 
 
 def config_sha256(resolved: dict[str, Any]) -> str:

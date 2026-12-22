@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
+from .protocol import ENGINE_NAME, PROTOCOL_VERSION
 from .run_config import config_sha256, dump_config, load_config
 from .utils import atomic_write_json
 
@@ -27,25 +28,36 @@ class RunStore:
         cls, resolved: dict[str, Any], *, now: datetime | None = None
     ) -> "RunStore":
         now = now or datetime.now(timezone.utc)
-        output_root = Path(resolved["run"]["output_root"])
-        output_root.mkdir(parents=True, exist_ok=True)
-        base = f"{now:%Y%m%dT%H%M%SZ}__{safe_name(resolved['run']['name'])}"
-        root = output_root / base
-        attempt = 1
-        while True:
-            try:
-                root.mkdir()
-                break
-            except FileExistsError:
-                attempt += 1
-                root = output_root / f"{base}_{attempt}"
+        run_cfg = resolved["run"]
+        if "output_dir" in run_cfg:
+            root = Path(run_cfg["output_dir"])
+            if (root / "manifest.json").exists() or (root / "config.yaml").exists():
+                raise FileExistsError(f"run directory already initialized: {root}")
+            root.mkdir(parents=True, exist_ok=True)
+            run_id = safe_name(run_cfg["name"])
+        else:
+            output_root = Path(run_cfg["output_root"])
+            output_root.mkdir(parents=True, exist_ok=True)
+            base = f"{now:%Y%m%dT%H%M%SZ}__{safe_name(run_cfg['name'])}"
+            root = output_root / base
+            attempt = 1
+            while True:
+                try:
+                    root.mkdir()
+                    break
+                except FileExistsError:
+                    attempt += 1
+                    root = output_root / f"{base}_{attempt}"
+            run_id = root.name
 
         store = cls(root)
         store.config_path.write_text(dump_config(resolved), encoding="utf-8")
         timestamp = _isoformat(now)
         store._write_manifest(
             {
-                "run_id": root.name,
+                "protocol_version": PROTOCOL_VERSION,
+                "engine": ENGINE_NAME,
+                "run_id": run_id,
                 "created_at": timestamp,
                 "updated_at": timestamp,
                 "harness_version": __version__,
@@ -133,15 +145,30 @@ class RunStore:
                 "task_id": task_id,
                 "task": entry["name"],
                 "status": entry["status"],
+                "score_valid": False,
             }
             summary_path = self.task_dir(task_id) / "summary.json"
             if entry["status"] == "completed" and summary_path.exists():
                 with summary_path.open(encoding="utf-8") as handle:
-                    row["metrics"] = json.load(handle)["metrics"]
+                    data = json.load(handle)
+                row["score_valid"] = data.get("score_valid") is True
+                for field in (
+                    "protocol_version",
+                    "metric_unit",
+                    "metric_direction",
+                    "num_samples",
+                    "num_errors",
+                ):
+                    if field in data:
+                        row[field] = data[field]
+                if "metrics" in data:
+                    row["metrics"] = data["metrics"]
             if entry.get("error"):
                 row["error"] = entry["error"]
             rows.append(row)
         summary = {
+            "protocol_version": PROTOCOL_VERSION,
+            "engine": ENGINE_NAME,
             "run_id": manifest["run_id"],
             "model": manifest["model"],
             "tasks": rows,

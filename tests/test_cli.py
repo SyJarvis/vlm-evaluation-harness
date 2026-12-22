@@ -99,7 +99,42 @@ def test_run_creates_run_directory(tmp_path, fake_api, capsys):
             assert (task_dir / name).exists()
     assert [client.kwargs["max_tokens"] for client in fake_api.instances] == [128, 512]
     assert yaml.safe_load((run_dir / "config.yaml").read_text())["tasks"][0]["runtime"]["limit"] == 2
-    assert json.loads(capsys.readouterr().out.split("\n", 1)[1]) == summary
+    captured = capsys.readouterr()
+    assert "run directory:" in captured.err
+    events = [json.loads(line) for line in captured.out.splitlines() if line.strip()]
+    assert events[0]["event"] == "run_start"
+    assert events[-1]["event"] == "run_done"
+    assert events[-1]["score_valid"] is True
+
+
+def test_describe_prints_protocol_contract(capsys):
+    cli.main(["describe"])
+    contract = json.loads(capsys.readouterr().out)
+    assert contract["protocol_version"] == 1
+    assert contract["engine"] == "vlm-evaluation-harness"
+    assert contract["events"] == "jsonl"
+
+
+def test_run_supports_flat_output_dir(tmp_path, fake_api, capsys):
+    out_dir = tmp_path / "engine-output"
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump({
+        "run": {"name": "attempt-1", "output_dir": str(out_dir)},
+        "model": {"name": "qwen3.5-vl"},
+        "tasks": ["mmstar"],
+    }))
+    cli.main(["run", str(cfg_path), "--limit", "2"])
+
+    assert (out_dir / "manifest.json").is_file()
+    assert (out_dir / "summary.json").is_file()
+    task_summary = json.loads((out_dir / "tasks" / "mmstar" / "summary.json").read_text())
+    assert task_summary["protocol_version"] == 1
+    assert task_summary["engine"] == "vlm-evaluation-harness"
+    assert task_summary["score_valid"] is True
+    preds = [json.loads(line) for line in (out_dir / "tasks" / "mmstar" / "predictions.jsonl").read_text().splitlines()]
+    assert preds[0]["gold"] == "A"
+    assert preds[0]["correct"] is True
+    assert preds[0]["score"] == 1.0
 
 
 def test_resume_continues_unfinished_tasks(tmp_path, fake_api):

@@ -105,3 +105,11 @@ def test_charxiv_public_test_does_not_require_judge_key(monkeypatch):
     resolved = resolve_config(_raw(tasks=[{"name": "charxiv", "split": "test"}]))
 
     assert judge_api_key(resolved) is None
+
+
+def test_output_dir_and_output_root_are_mutually_exclusive():
+    resolved = resolve_config(_raw(run={"name": "a1", "output_dir": "/tmp/out"}))
+    assert resolved["run"] == {"name": "a1", "output_dir": "/tmp/out"}
+    assert resolve_config(yaml.safe_load(dump_config(resolved))) == resolved
+    with pytest.raises(ConfigError, match="output_dir or output_root"):
+        resolve_config(_raw(run={"output_dir": "/tmp/out", "output_root": "runs"}))
